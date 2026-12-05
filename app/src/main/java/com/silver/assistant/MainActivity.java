@@ -4,6 +4,8 @@ package com.silver.assistant;
 import android.app.Activity;
 import android.os.Bundle;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -15,6 +17,7 @@ import android.widget.EditText;
 import android.widget.Button;
 import android.widget.Toast;
 import android.widget.ScrollView;
+import android.widget.FrameLayout;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,12 +35,12 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     private EditText messageInput;
-    private TextView conversationView;
-    private Button sendButton;
+    private LinearLayout chatLayout;
+    private LinearLayout root;
     private ScrollView scrollView;
+    private Button sendButton;
 
     private JSONArray conversationHistory = new JSONArray();
-
     private SharedPreferences preferences;
 
     private final ExecutorService executor =
@@ -46,7 +49,14 @@ public class MainActivity extends Activity {
     private static final String SERVER_URL =
             "https://silver-ai.ali23456789mano.workers.dev/";
 
-    private static final String MEMORY_KEY = "silver_chat_history";
+    private static final String MEMORY_KEY =
+            "silver_chat_history";
+
+    private final int BACKGROUND = Color.rgb(9, 12, 19);
+    private final int PANEL = Color.rgb(20, 25, 36);
+    private final int SILVER = Color.rgb(205, 215, 230);
+    private final int BLUE = Color.rgb(75, 135, 220);
+    private final int WHITE = Color.WHITE;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -58,89 +68,260 @@ public class MainActivity extends Activity {
         );
 
         loadMemory();
+        buildInterface();
+        showHistory();
+    }
 
-        getWindow().setStatusBarColor(Color.rgb(12, 18, 30));
-        getWindow().setNavigationBarColor(Color.rgb(12, 18, 30));
+    private GradientDrawable shape(
+            int color, int radius) {
 
-        LinearLayout root = new LinearLayout(this);
+        GradientDrawable drawable =
+                new GradientDrawable();
+
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+
+        return drawable;
+    }
+
+    private TextView text(
+            String value,
+            int size,
+            int color) {
+
+        TextView view = new TextView(this);
+
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setTextDirection(View.TEXT_DIRECTION_RTL);
+
+        return view;
+    }
+
+    private void buildInterface() {
+
+        getWindow().setStatusBarColor(BACKGROUND);
+        getWindow().setNavigationBarColor(BACKGROUND);
+
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(28, 35, 28, 28);
-        root.setBackgroundColor(Color.rgb(12, 18, 30));
+        root.setBackgroundColor(BACKGROUND);
 
-        TextView logo = new TextView(this);
-        logo.setText("SILVER");
-        logo.setTextSize(36);
-        logo.setTextColor(Color.WHITE);
-        logo.setGravity(Gravity.CENTER);
-        logo.setLetterSpacing(0.15f);
+        // Header
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(20, 18, 20, 18);
+        header.setBackgroundColor(PANEL);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("دستیار هوشمند شخصی تو");
-        subtitle.setTextSize(17);
-        subtitle.setTextColor(Color.LTGRAY);
-        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout titleArea = new LinearLayout(this);
+        titleArea.setOrientation(LinearLayout.VERTICAL);
 
-        conversationView = new TextView(this);
-        conversationView.setTextSize(18);
-        conversationView.setTextColor(Color.WHITE);
-        conversationView.setGravity(Gravity.TOP | Gravity.RIGHT);
-        conversationView.setTextDirection(View.TEXT_DIRECTION_RTL);
-        conversationView.setPadding(12, 35, 12, 25);
+        TextView logo = text("SILVER", 25, SILVER);
+        logo.setTypeface(null, Typeface.BOLD);
+        logo.setLetterSpacing(0.16f);
 
-        scrollView = new ScrollView(this);
-        scrollView.addView(conversationView);
-
-        messageInput = new EditText(this);
-        messageInput.setHint("پیامت رو اینجا بنویس...");
-        messageInput.setTextColor(Color.WHITE);
-        messageInput.setHintTextColor(Color.GRAY);
-        messageInput.setTextSize(16);
-        messageInput.setPadding(18, 15, 18, 15);
-        messageInput.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        messageInput.setTextDirection(View.TEXT_DIRECTION_RTL);
-        messageInput.setBackgroundColor(Color.rgb(35, 44, 60));
-
-        sendButton = new Button(this);
-        sendButton.setText("ارسال پیام");
-        sendButton.setOnClickListener(v -> sendMessage());
-
-        Button voiceButton = new Button(this);
-        voiceButton.setText("🎙 صحبت با سیلور");
-        voiceButton.setOnClickListener(v ->
-                Toast.makeText(this,
-                        "قابلیت صوتی در مرحله بعد فعال می‌شود",
-                        Toast.LENGTH_SHORT).show()
+        TextView status = text(
+                "دستیار هوشمند شخصی تو  •  آنلاین",
+                12,
+                Color.LTGRAY
         );
 
-        root.addView(logo);
-        root.addView(subtitle);
+        titleArea.addView(logo);
+        titleArea.addView(status);
+
+        TextView clearButton = text(
+                "پاک کردن",
+                13,
+                SILVER
+        );
+
+        clearButton.setGravity(Gravity.CENTER);
+        clearButton.setPadding(14, 12, 14, 12);
+        clearButton.setBackground(
+                shape(Color.rgb(42, 48, 62), 24)
+        );
+
+        clearButton.setOnClickListener(v -> clearHistory());
+
+        header.addView(titleArea,
+                new LinearLayout.LayoutParams(0, -2, 1));
+
+        header.addView(clearButton);
+
+        root.addView(header);
+
+        // Chat area
+        chatLayout = new LinearLayout(this);
+        chatLayout.setOrientation(LinearLayout.VERTICAL);
+        chatLayout.setPadding(15, 20, 15, 20);
+
+        scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.addView(chatLayout);
 
         root.addView(scrollView,
                 new LinearLayout.LayoutParams(-1, 0, 1));
 
-        root.addView(messageInput,
-                new LinearLayout.LayoutParams(-1, 55));
+        // Input panel
+        LinearLayout inputPanel = new LinearLayout(this);
+        inputPanel.setOrientation(LinearLayout.HORIZONTAL);
+        inputPanel.setGravity(Gravity.CENTER_VERTICAL);
+        inputPanel.setPadding(12, 12, 12, 12);
+        inputPanel.setBackgroundColor(PANEL);
 
-        root.addView(sendButton);
-        root.addView(voiceButton);
+        messageInput = new EditText(this);
+        messageInput.setHint("پیامت رو برای سیلور بنویس...");
+        messageInput.setTextColor(WHITE);
+        messageInput.setHintTextColor(Color.GRAY);
+        messageInput.setTextSize(15);
+        messageInput.setSingleLine(false);
+        messageInput.setMaxLines(4);
+        messageInput.setPadding(15, 12, 15, 12);
+        messageInput.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        messageInput.setTextDirection(View.TEXT_DIRECTION_RTL);
+        messageInput.setBackground(
+                shape(Color.rgb(35, 42, 56), 25)
+        );
+
+        sendButton = new Button(this);
+        sendButton.setText("ارسال");
+        sendButton.setTextColor(WHITE);
+        sendButton.setBackground(
+                shape(BLUE, 25)
+        );
+
+        sendButton.setOnClickListener(v -> sendMessage());
+
+        inputPanel.addView(messageInput,
+                new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout.LayoutParams buttonParams =
+                new LinearLayout.LayoutParams(-2, 52);
+
+        buttonParams.setMargins(10, 0, 0, 0);
+
+        inputPanel.addView(sendButton, buttonParams);
+
+        root.addView(inputPanel);
 
         setContentView(root);
+    }
 
-        refreshConversation();
+    private void addBubble(
+            String message,
+            boolean user) {
 
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+
+        row.setGravity(
+                user ? Gravity.RIGHT : Gravity.LEFT
+        );
+
+        TextView label = text(
+                user ? "تو" : "SILVER",
+                12,
+                user ? SILVER : BLUE
+        );
+
+        label.setTypeface(null, Typeface.BOLD);
+        label.setPadding(5, 0, 5, 6);
+
+        TextView bubble = text(message, 16, WHITE);
+        bubble.setPadding(16, 13, 16, 13);
+        bubble.setBackground(
+                shape(
+                        user
+                                ? Color.rgb(43, 74, 120)
+                                : Color.rgb(30, 36, 49),
+                        22
+                )
+        );
+
+        bubble.setMaxWidth(
+                (int) (getResources()
+                        .getDisplayMetrics().widthPixels * 0.78)
+        );
+
+        row.addView(label);
+        row.addView(bubble);
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(-1, -2);
+
+        params.setMargins(0, 0, 0, 18);
+
+        chatLayout.addView(row, params);
+    }
+
+    private void showHistory() {
+
+        chatLayout.removeAllViews();
+
+        if (conversationHistory.length() == 0) {
+
+            TextView welcome = text(
+                    "سلام! من سیلور هستم.\n\n"
+                    + "آماده‌ام تا در کنار تو باشم.\n"
+                    + "چه کاری می‌تونم برات انجام بدم؟",
+                    18,
+                    SILVER
+            );
+
+            welcome.setGravity(Gravity.CENTER);
+            welcome.setPadding(20, 70, 20, 70);
+
+            chatLayout.addView(welcome);
+
+        } else {
+
+            for (int i = 0;
+                 i < conversationHistory.length();
+                 i++) {
+
+                JSONObject item =
+                        conversationHistory.optJSONObject(i);
+
+                if (item == null) continue;
+
+                boolean user =
+                        "user".equals(
+                                item.optString("role")
+                        );
+
+                addBubble(
+                        item.optString("content"),
+                        user
+                );
+            }
+        }
+
+        scrollToBottom();
+    }
+
+    private void scrollToBottom() {
+
+        scrollView.post(() ->
+                scrollView.fullScroll(View.FOCUS_DOWN)
+        );
     }
 
     private void loadMemory() {
 
         try {
+
             String saved = preferences.getString(
-                    MEMORY_KEY, "[]"
+                    MEMORY_KEY,
+                    "[]"
             );
 
-            conversationHistory = new JSONArray(saved);
+            conversationHistory =
+                    new JSONArray(saved);
 
         } catch (Exception e) {
+
             conversationHistory = new JSONArray();
         }
     }
@@ -155,7 +336,9 @@ public class MainActivity extends Activity {
                 .apply();
     }
 
-    private void addMessage(String role, String content) {
+    private void addMessage(
+            String role,
+            String content) {
 
         try {
 
@@ -173,61 +356,44 @@ public class MainActivity extends Activity {
             saveMemory();
 
         } catch (Exception e) {
-            Toast.makeText(this,
-                    "ذخیره مکالمه انجام نشد",
-                    Toast.LENGTH_SHORT).show();
+
+            Toast.makeText(
+                    this,
+                    "خطا در ذخیره حافظه",
+                    Toast.LENGTH_SHORT
+            ).show();
         }
     }
 
-    private void refreshConversation() {
+    private void clearHistory() {
 
-        StringBuilder display = new StringBuilder();
+        conversationHistory = new JSONArray();
 
-        if (conversationHistory.length() == 0) {
+        saveMemory();
+        showHistory();
 
-            display.append(
-                    "سلام! من سیلور هستم.\nچطور می‌تونم کمکت کنم؟"
-            );
-
-        } else {
-
-            for (int i = 0;
-                 i < conversationHistory.length();
-                 i++) {
-
-                JSONObject item =
-                        conversationHistory.optJSONObject(i);
-
-                if (item == null) continue;
-
-                String role = item.optString("role");
-                String content = item.optString("content");
-
-                if ("user".equals(role)) {
-                    display.append("\n\nتو:\n");
-                } else {
-                    display.append("\n\nسیلور:\n");
-                }
-
-                display.append(content);
-            }
-        }
-
-        conversationView.setText(display.toString());
-
-        scrollView.post(() ->
-                scrollView.fullScroll(View.FOCUS_DOWN));
+        Toast.makeText(
+                this,
+                "تاریخچه مکالمات پاک شد",
+                Toast.LENGTH_SHORT
+        ).show();
     }
 
     private void sendMessage() {
 
         String message =
-                messageInput.getText().toString().trim();
+                messageInput.getText()
+                        .toString()
+                        .trim();
 
         if (message.isEmpty()) {
-            Toast.makeText(this,
+
+            Toast.makeText(
+                    this,
                     "اول پیامت رو بنویس",
-                    Toast.LENGTH_SHORT).show();
+                    Toast.LENGTH_SHORT
+            ).show();
+
             return;
         }
 
@@ -235,25 +401,25 @@ public class MainActivity extends Activity {
 
         InputMethodManager imm =
                 (InputMethodManager) getSystemService(
-                        Context.INPUT_METHOD_SERVICE);
+                        Context.INPUT_METHOD_SERVICE
+                );
 
         if (imm != null) {
             imm.hideSoftInputFromWindow(
-                    messageInput.getWindowToken(), 0);
+                    messageInput.getWindowToken(),
+                    0
+            );
         }
 
         addMessage("user", message);
+        showHistory();
 
-        refreshConversation();
-
-        conversationView.append(
-                "\n\nسیلور: در حال فکر کردن..."
-        );
+        addBubble("در حال فکر کردن...", false);
 
         sendButton.setEnabled(false);
-        sendButton.setText("در حال ارسال...");
+        sendButton.setText("...");
 
-        final String historyJson =
+        String historyJson =
                 conversationHistory.toString();
 
         executor.execute(() -> {
@@ -264,11 +430,10 @@ public class MainActivity extends Activity {
 
                 addMessage("assistant", answer);
 
-                refreshConversation();
+                showHistory();
 
                 sendButton.setEnabled(true);
-                sendButton.setText("ارسال پیام");
-
+                sendButton.setText("ارسال");
             });
         });
     }
@@ -299,16 +464,17 @@ public class MainActivity extends Activity {
                     "application/json"
             );
 
-            JSONArray history =
-                    new JSONArray(historyJson);
-
             JSONObject requestBody = new JSONObject();
 
-            requestBody.put("messages", history);
-
-            byte[] data = requestBody.toString().getBytes(
-                    StandardCharsets.UTF_8
+            requestBody.put(
+                    "messages",
+                    new JSONArray(historyJson)
             );
+
+            byte[] data =
+                    requestBody.toString().getBytes(
+                            StandardCharsets.UTF_8
+                    );
 
             try (OutputStream output =
                          connection.getOutputStream()) {
@@ -328,17 +494,19 @@ public class MainActivity extends Activity {
             }
 
             if (input == null) {
-                return "خطای سرور. کد HTTP: " + status;
+                return "خطای سرور. HTTP " + status;
             }
 
-            StringBuilder response = new StringBuilder();
+            StringBuilder response =
+                    new StringBuilder();
 
             try (BufferedReader reader =
                          new BufferedReader(
                                  new InputStreamReader(
                                          input,
                                          StandardCharsets.UTF_8
-                                 ))) {
+                                 )
+                         )) {
 
                 String line;
 
@@ -352,7 +520,8 @@ public class MainActivity extends Activity {
 
             if (status >= 200 && status < 300) {
 
-                String reply = result.optString("reply", "");
+                String reply =
+                        result.optString("reply", "");
 
                 if (reply.isEmpty()) {
                     return "سرور پاسخ متنی ارسال نکرد.";
@@ -362,19 +531,23 @@ public class MainActivity extends Activity {
 
             } else {
 
-                return "خطای سرور (HTTP " + status + "):\n" +
-                        result.optString(
-                                "error",
-                                response.toString()
+                return "خطای سرور HTTP " + status
+                        + "\n"
+                        + result.optString(
+                                "details",
+                                result.optString(
+                                        "error",
+                                        response.toString()
+                                )
                         );
             }
 
         } catch (Exception e) {
 
-            return "خطای ارتباط:\n" +
-                    e.getClass().getSimpleName() +
-                    "\n" +
-                    String.valueOf(e.getMessage());
+            return "خطای ارتباط:\n"
+                    + e.getClass().getSimpleName()
+                    + "\n"
+                    + String.valueOf(e.getMessage());
 
         } finally {
 
@@ -386,7 +559,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+
         executor.shutdownNow();
+
         super.onDestroy();
     }
 }
