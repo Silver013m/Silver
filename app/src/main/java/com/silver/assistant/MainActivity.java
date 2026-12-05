@@ -10,9 +10,17 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.Manifest;
+import android.os.Build;
 import android.animation.ObjectAnimator;
 import android.animation.AnimatorSet;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.RecognitionListener;
+import android.speech.tts.TextToSpeech;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.EditText;
@@ -33,6 +41,8 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.Locale;
+import java.util.ArrayList;
 
 public class MainActivity extends Activity {
 
@@ -40,12 +50,24 @@ public class MainActivity extends Activity {
     private LinearLayout chatLayout;
     private LinearLayout root;
     private ScrollView scrollView;
+
     private Button sendButton;
+    private Button micButton;
+    private Button speakerButton;
+
     private TextView orb;
     private TextView statusText;
 
     private JSONArray conversationHistory = new JSONArray();
     private SharedPreferences preferences;
+
+    private SpeechRecognizer speechRecognizer;
+    private TextToSpeech textToSpeech;
+
+    private boolean ttsReady = false;
+    private boolean isListening = false;
+
+    private static final int AUDIO_PERMISSION_CODE = 1001;
 
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
@@ -73,9 +95,348 @@ public class MainActivity extends Activity {
         );
 
         loadMemory();
+        initializeVoice();
         buildInterface();
         showHistory();
     }
+
+    // ================= VOICE INITIALIZATION =================
+
+    private void initializeVoice() {
+
+        textToSpeech = new TextToSpeech(
+                this,
+                status -> {
+
+                    if (status == TextToSpeech.SUCCESS) {
+
+                        int languageResult =
+                                textToSpeech.setLanguage(
+                                        new Locale("fa", "IR")
+                                );
+
+                        if (languageResult >=
+                                TextToSpeech.LANG_AVAILABLE) {
+
+                            ttsReady = true;
+
+                            textToSpeech.setSpeechRate(0.95f);
+
+                        } else {
+
+                            ttsReady = false;
+
+                            runOnUiThread(() ->
+                                    Toast.makeText(
+                                            this,
+                                            "صدای فارسی روی گوشی موجود نیست.",
+                                            Toast.LENGTH_LONG
+                                    ).show()
+                            );
+                        }
+                    }
+                }
+        );
+
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+
+            speechRecognizer =
+                    SpeechRecognizer.createSpeechRecognizer(this);
+
+            speechRecognizer.setRecognitionListener(
+                    new RecognitionListener() {
+
+                        @Override
+                        public void onReadyForSpeech(Bundle params) {
+                            updateVoiceStatus("گوش می‌کنم...");
+                        }
+
+                        @Override
+                        public void onBeginningOfSpeech() {
+                            updateVoiceStatus("در حال شنیدن صدای تو...");
+                        }
+
+                        @Override
+                        public void onRmsChanged(float rmsdB) {
+                        }
+
+                        @Override
+                        public void onBufferReceived(byte[] buffer) {
+                        }
+
+                        @Override
+                        public void onEndOfSpeech() {
+                            updateVoiceStatus("در حال پردازش صدا...");
+                        }
+
+                        @Override
+                        public void onError(int error) {
+
+                            isListening = false;
+
+                            if (micButton != null) {
+                                micButton.setText("🎙");
+                            }
+
+                            String message;
+
+                            switch (error) {
+
+                                case SpeechRecognizer.ERROR_NO_MATCH:
+                                    message = "صدایی تشخیص داده نشد.";
+                                    break;
+
+                                case SpeechRecognizer.ERROR_NETWORK:
+                                case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                                    message = "اتصال اینترنت را بررسی کن.";
+                                    break;
+
+                                case SpeechRecognizer.ERROR_AUDIO:
+                                    message = "خطا در ضبط صدا.";
+                                    break;
+
+                                case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                                    message = "مجوز میکروفون داده نشده است.";
+                                    break;
+
+                                case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                                    message = "تشخیص گفتار مشغول است.";
+                                    break;
+
+                                default:
+                                    message = "تشخیص صدا انجام نشد. دوباره تلاش کن.";
+                                    break;
+                            }
+
+                            updateVoiceStatus("آماده برای کمک به تو");
+
+                            Toast.makeText(
+                                    MainActivity.this,
+                                    message,
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        }
+
+                        @Override
+                        public void onResults(Bundle results) {
+
+                            isListening = false;
+
+                            if (micButton != null) {
+                                micButton.setText("🎙");
+                            }
+
+                            ArrayList<String> matches =
+                                    results.getStringArrayList(
+                                            SpeechRecognizer.RESULTS_RECOGNITION
+                                    );
+
+                            if (matches != null &&
+                                    !matches.isEmpty()) {
+
+                                String spokenText = matches.get(0);
+
+                                messageInput.setText(spokenText);
+                                messageInput.setSelection(
+                                        messageInput.getText().length()
+                                );
+
+                                sendMessage();
+
+                            } else {
+
+                                updateVoiceStatus(
+                                        "آماده برای کمک به تو"
+                                );
+                            }
+                        }
+
+                        @Override
+                        public void onPartialResults(Bundle partialResults) {
+                        }
+
+                        @Override
+                        public void onEvent(
+                                int eventType,
+                                Bundle params) {
+                        }
+                    }
+            );
+
+        } else {
+
+            speechRecognizer = null;
+        }
+    }
+
+    private void updateVoiceStatus(String text) {
+
+        runOnUiThread(() -> {
+
+            if (statusText != null) {
+                statusText.setText(text);
+            }
+        });
+    }
+
+    private void startVoiceRecognition() {
+
+        if (speechRecognizer == null) {
+
+            Toast.makeText(
+                    this,
+                    "سرویس تشخیص گفتار روی گوشی پیدا نشد.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(
+                        Manifest.permission.RECORD_AUDIO
+                ) != PackageManager.PERMISSION_GRANTED) {
+
+            requestPermissions(
+                    new String[]{
+                            Manifest.permission.RECORD_AUDIO
+                    },
+                    AUDIO_PERMISSION_CODE
+            );
+
+            return;
+        }
+
+        try {
+
+            if (textToSpeech != null) {
+                textToSpeech.stop();
+            }
+
+            Intent intent = new Intent(
+                    RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            );
+
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            );
+
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    "fa-IR"
+            );
+
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                    "fa-IR"
+            );
+
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_MAX_RESULTS,
+                    1
+            );
+
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                    false
+            );
+
+            isListening = true;
+
+            micButton.setText("■");
+
+            updateVoiceStatus("در انتظار صدای تو...");
+
+            speechRecognizer.startListening(intent);
+
+        } catch (Exception e) {
+
+            isListening = false;
+
+            micButton.setText("🎙");
+
+            Toast.makeText(
+                    this,
+                    "شروع ضبط صدا ناموفق بود.",
+                    Toast.LENGTH_SHORT
+            ).show();
+        }
+    }
+
+    private void stopVoiceRecognition() {
+
+        if (speechRecognizer != null && isListening) {
+
+            speechRecognizer.cancel();
+
+            isListening = false;
+
+            micButton.setText("🎙");
+
+            updateVoiceStatus("آماده برای کمک به تو");
+        }
+    }
+
+    private void speakAnswer(String answer) {
+
+        if (!ttsReady || textToSpeech == null) {
+            return;
+        }
+
+        textToSpeech.speak(
+                answer,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "SILVER_REPLY"
+        );
+    }
+
+    private void stopSpeaking() {
+
+        if (textToSpeech != null) {
+
+            textToSpeech.stop();
+
+            Toast.makeText(
+                    this,
+                    "پخش صدا متوقف شد.",
+                    Toast.LENGTH_SHORT
+            ).show();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode,
+            String[] permissions,
+            int[] grantResults) {
+
+        super.onRequestPermissionsResult(
+                requestCode,
+                permissions,
+                grantResults
+        );
+
+        if (requestCode == AUDIO_PERMISSION_CODE) {
+
+            if (grantResults.length > 0 &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+
+                startVoiceRecognition();
+
+            } else {
+
+                Toast.makeText(
+                        this,
+                        "برای استفاده از میکروفون باید مجوز بدهی.",
+                        Toast.LENGTH_LONG
+                ).show();
+            }
+        }
+    }
+
+    // ================= DESIGN =================
 
     private GradientDrawable gradient(
             int color1, int color2, int radius) {
@@ -92,10 +453,13 @@ public class MainActivity extends Activity {
     }
 
     private GradientDrawable circle(int color) {
+
         GradientDrawable d = new GradientDrawable();
+
         d.setShape(GradientDrawable.OVAL);
         d.setColor(color);
         d.setStroke(2, Color.rgb(110, 140, 190));
+
         return d;
     }
 
@@ -103,10 +467,12 @@ public class MainActivity extends Activity {
             String value, int size, int color) {
 
         TextView t = new TextView(this);
+
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
         t.setTextDirection(View.TEXT_DIRECTION_RTL);
+
         return t;
     }
 
@@ -131,8 +497,10 @@ public class MainActivity extends Activity {
         brand.setOrientation(LinearLayout.VERTICAL);
 
         TextView logo = makeText("S I L V E R", 23, SILVER);
+
         logo.setTypeface(Typeface.create(
-                "sans-serif-light", Typeface.BOLD
+                "sans-serif-light",
+                Typeface.BOLD
         ));
 
         TextView subtitle = makeText(
@@ -147,28 +515,37 @@ public class MainActivity extends Activity {
         brand.addView(subtitle);
 
         TextView menu = makeText("⋮", 30, SILVER);
+
         menu.setGravity(Gravity.CENTER);
         menu.setOnClickListener(v -> showMenu());
 
-        header.addView(brand,
-                new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(
+                brand,
+                new LinearLayout.LayoutParams(0, -2, 1)
+        );
 
-        header.addView(menu,
-                new LinearLayout.LayoutParams(45, 50));
+        header.addView(
+                menu,
+                new LinearLayout.LayoutParams(45, 50)
+        );
 
         root.addView(header);
 
-        // DIVIDER
-
         View line = new View(this);
-        line.setBackgroundColor(Color.rgb(38, 48, 65));
 
-        root.addView(line,
-                new LinearLayout.LayoutParams(-1, 1));
+        line.setBackgroundColor(
+                Color.rgb(38, 48, 65)
+        );
+
+        root.addView(
+                line,
+                new LinearLayout.LayoutParams(-1, 1)
+        );
 
         // SCROLL AREA
 
         LinearLayout content = new LinearLayout(this);
+
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(18, 8, 18, 8);
 
@@ -176,46 +553,57 @@ public class MainActivity extends Activity {
         scrollView.setFillViewport(true);
         scrollView.addView(content);
 
-        root.addView(scrollView,
-                new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(
+                scrollView,
+                new LinearLayout.LayoutParams(-1, 0, 1)
+        );
 
         // AI ORB
 
         LinearLayout orbArea = new LinearLayout(this);
+
         orbArea.setOrientation(LinearLayout.VERTICAL);
         orbArea.setGravity(Gravity.CENTER);
         orbArea.setPadding(0, 10, 0, 5);
 
         FrameLayout orbFrame = new FrameLayout(this);
+
         orbFrame.setLayoutParams(
                 new LinearLayout.LayoutParams(190, 190)
         );
 
         View outerGlow = new View(this);
-        outerGlow.setBackground(circle(
-                Color.rgb(20, 40, 75)
-        ));
+
+        outerGlow.setBackground(
+                circle(Color.rgb(20, 40, 75))
+        );
 
         FrameLayout.LayoutParams glowParams =
                 new FrameLayout.LayoutParams(184, 184);
 
         glowParams.gravity = Gravity.CENTER;
+
         orbFrame.addView(outerGlow, glowParams);
 
         View middle = new View(this);
-        middle.setBackground(gradient(
-                Color.rgb(75, 110, 160),
-                Color.rgb(13, 21, 37),
-                100
-        ));
+
+        middle.setBackground(
+                gradient(
+                        Color.rgb(75, 110, 160),
+                        Color.rgb(13, 21, 37),
+                        100
+                )
+        );
 
         FrameLayout.LayoutParams middleParams =
                 new FrameLayout.LayoutParams(145, 145);
 
         middleParams.gravity = Gravity.CENTER;
+
         orbFrame.addView(middle, middleParams);
 
         orb = makeText("✦", 65, SILVER);
+
         orb.setGravity(Gravity.CENTER);
         orb.setShadowLayer(25, 0, 0, BLUE);
 
@@ -223,6 +611,7 @@ public class MainActivity extends Activity {
                 new FrameLayout.LayoutParams(110, 110);
 
         orbParams.gravity = Gravity.CENTER;
+
         orbFrame.addView(orb, orbParams);
 
         orbArea.addView(orbFrame);
@@ -236,8 +625,12 @@ public class MainActivity extends Activity {
         );
 
         welcome.setGravity(Gravity.CENTER);
+
         welcome.setTypeface(
-                Typeface.create("sans-serif-light", Typeface.NORMAL)
+                Typeface.create(
+                        "sans-serif-light",
+                        Typeface.NORMAL
+                )
         );
 
         welcome.setPadding(0, 4, 0, 5);
@@ -255,7 +648,7 @@ public class MainActivity extends Activity {
 
         content.addView(orbArea);
 
-        // CHAT HISTORY
+        // CHAT
 
         TextView chatTitle = makeText(
                 "گفت‌وگو",
@@ -268,6 +661,7 @@ public class MainActivity extends Activity {
         content.addView(chatTitle);
 
         chatLayout = new LinearLayout(this);
+
         chatLayout.setOrientation(LinearLayout.VERTICAL);
         chatLayout.setPadding(4, 4, 4, 10);
 
@@ -276,24 +670,29 @@ public class MainActivity extends Activity {
         // INPUT PANEL
 
         LinearLayout inputPanel = new LinearLayout(this);
+
         inputPanel.setOrientation(LinearLayout.HORIZONTAL);
         inputPanel.setGravity(Gravity.CENTER_VERTICAL);
-        inputPanel.setPadding(12, 12, 12, 12);
+        inputPanel.setPadding(10, 12, 10, 12);
         inputPanel.setBackgroundColor(PANEL);
 
         messageInput = new EditText(this);
+
         messageInput.setHint("با سیلور صحبت کن...");
         messageInput.setTextColor(WHITE);
         messageInput.setHintTextColor(MUTED);
         messageInput.setTextSize(15);
         messageInput.setMaxLines(4);
         messageInput.setPadding(16, 13, 16, 13);
+
         messageInput.setGravity(
                 Gravity.RIGHT | Gravity.CENTER_VERTICAL
         );
+
         messageInput.setTextDirection(
                 View.TEXT_DIRECTION_RTL
         );
+
         messageInput.setBackground(
                 gradient(
                         Color.rgb(29, 35, 48),
@@ -302,10 +701,41 @@ public class MainActivity extends Activity {
                 )
         );
 
+        // MICROPHONE BUTTON
+
+        micButton = new Button(this);
+
+        micButton.setText("🎙");
+        micButton.setTextSize(19);
+        micButton.setTextColor(WHITE);
+        micButton.setAllCaps(false);
+
+        micButton.setBackground(
+                gradient(
+                        Color.rgb(55, 85, 130),
+                        Color.rgb(30, 48, 80),
+                        25
+                )
+        );
+
+        micButton.setOnClickListener(v -> {
+
+            if (isListening) {
+                stopVoiceRecognition();
+            } else {
+                startVoiceRecognition();
+            }
+        });
+
+        // SEND BUTTON
+
         sendButton = new Button(this);
+
         sendButton.setText("➤");
         sendButton.setTextSize(21);
         sendButton.setTextColor(WHITE);
+        sendButton.setAllCaps(false);
+
         sendButton.setBackground(
                 gradient(
                         Color.rgb(70, 125, 210),
@@ -316,15 +746,50 @@ public class MainActivity extends Activity {
 
         sendButton.setOnClickListener(v -> sendMessage());
 
-        inputPanel.addView(messageInput,
-                new LinearLayout.LayoutParams(0, 55, 1));
+        // SPEAKER BUTTON
 
-        LinearLayout.LayoutParams buttonParams =
-                new LinearLayout.LayoutParams(58, 55);
+        speakerButton = new Button(this);
 
-        buttonParams.setMargins(10, 0, 0, 0);
+        speakerButton.setText("🔊");
+        speakerButton.setTextSize(17);
+        speakerButton.setTextColor(WHITE);
+        speakerButton.setAllCaps(false);
 
-        inputPanel.addView(sendButton, buttonParams);
+        speakerButton.setBackground(
+                gradient(
+                        Color.rgb(55, 85, 130),
+                        Color.rgb(30, 48, 80),
+                        25
+                )
+        );
+
+        speakerButton.setOnClickListener(v -> stopSpeaking());
+
+        inputPanel.addView(
+                messageInput,
+                new LinearLayout.LayoutParams(0, 55, 1)
+        );
+
+        LinearLayout.LayoutParams micParams =
+                new LinearLayout.LayoutParams(49, 55);
+
+        micParams.setMargins(7, 0, 0, 0);
+
+        inputPanel.addView(micButton, micParams);
+
+        LinearLayout.LayoutParams sendParams =
+                new LinearLayout.LayoutParams(52, 55);
+
+        sendParams.setMargins(7, 0, 0, 0);
+
+        inputPanel.addView(sendButton, sendParams);
+
+        LinearLayout.LayoutParams speakerParams =
+                new LinearLayout.LayoutParams(48, 55);
+
+        speakerParams.setMargins(7, 0, 0, 0);
+
+        inputPanel.addView(speakerButton, speakerParams);
 
         root.addView(inputPanel);
 
@@ -347,12 +812,18 @@ public class MainActivity extends Activity {
 
         ObjectAnimator scaleX =
                 ObjectAnimator.ofFloat(
-                        orb, "scaleX", 0.94f, 1.08f
+                        orb,
+                        "scaleX",
+                        0.94f,
+                        1.08f
                 );
 
         ObjectAnimator scaleY =
                 ObjectAnimator.ofFloat(
-                        orb, "scaleY", 0.94f, 1.08f
+                        orb,
+                        "scaleY",
+                        0.94f,
+                        1.08f
                 );
 
         scaleX.setDuration(1800);
@@ -380,11 +851,14 @@ public class MainActivity extends Activity {
         set.start();
     }
 
+    // ================= CHAT =================
+
     private void addBubble(
             String message,
             boolean user) {
 
         LinearLayout row = new LinearLayout(this);
+
         row.setOrientation(LinearLayout.VERTICAL);
 
         row.setGravity(
@@ -421,8 +895,11 @@ public class MainActivity extends Activity {
         );
 
         bubble.setMaxWidth(
-                (int) (getResources()
-                        .getDisplayMetrics().widthPixels * 0.78)
+                (int) (
+                        getResources()
+                                .getDisplayMetrics()
+                                .widthPixels * 0.78
+                )
         );
 
         row.addView(label);
@@ -444,7 +921,7 @@ public class MainActivity extends Activity {
 
             TextView empty = makeText(
                     "هنوز گفت‌وگویی شروع نشده.\n\n"
-                    + "هر چیزی می‌خوای از من بپرس.",
+                            + "هر چیزی می‌خوای از من بپرس.",
                     15,
                     MUTED
             );
@@ -487,6 +964,8 @@ public class MainActivity extends Activity {
         );
     }
 
+    // ================= MEMORY =================
+
     private void loadMemory() {
 
         try {
@@ -496,8 +975,7 @@ public class MainActivity extends Activity {
                     "[]"
             );
 
-            conversationHistory =
-                    new JSONArray(saved);
+            conversationHistory = new JSONArray(saved);
 
         } catch (Exception e) {
 
@@ -558,6 +1036,8 @@ public class MainActivity extends Activity {
         ).show();
     }
 
+    // ================= MENU =================
+
     private void showMenu() {
 
         String[] options = {
@@ -577,10 +1057,11 @@ public class MainActivity extends Activity {
                     if (which == 1) {
 
                         new android.app.AlertDialog.Builder(this)
-                                .setTitle("SILVER 3.0")
+                                .setTitle("SILVER 4.0")
                                 .setMessage(
                                         "دستیار هوشمند شخصی تو\n\n"
-                                        + "قدرت گرفته از Cloudflare Workers AI"
+                                                + "گفت‌وگوی متنی و صوتی\n"
+                                                + "قدرت گرفته از Cloudflare Workers AI"
                                 )
                                 .setPositiveButton("باشه", null)
                                 .show();
@@ -588,6 +1069,8 @@ public class MainActivity extends Activity {
                 })
                 .show();
     }
+
+    // ================= SEND MESSAGE =================
 
     private void sendMessage() {
 
@@ -597,6 +1080,7 @@ public class MainActivity extends Activity {
                         .trim();
 
         if (message.isEmpty()) {
+
             Toast.makeText(
                     this,
                     "اول پیامت رو بنویس",
@@ -604,6 +1088,10 @@ public class MainActivity extends Activity {
             ).show();
 
             return;
+        }
+
+        if (isListening) {
+            stopVoiceRecognition();
         }
 
         messageInput.setText("");
@@ -614,6 +1102,7 @@ public class MainActivity extends Activity {
                 );
 
         if (imm != null) {
+
             imm.hideSoftInputFromWindow(
                     messageInput.getWindowToken(),
                     0
@@ -621,9 +1110,11 @@ public class MainActivity extends Activity {
         }
 
         addMessage("user", message);
+
         showHistory();
 
         statusText.setText("در حال پردازش درخواست...");
+
         orb.setShadowLayer(35, 0, 0, BLUE);
 
         sendButton.setEnabled(false);
@@ -639,6 +1130,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
 
                 addMessage("assistant", answer);
+
                 showHistory();
 
                 statusText.setText(
@@ -649,9 +1141,15 @@ public class MainActivity extends Activity {
 
                 sendButton.setEnabled(true);
                 sendButton.setText("➤");
+
+                // READ ANSWER ALOUD
+
+                speakAnswer(answer);
             });
         });
     }
+
+    // ================= SERVER =================
 
     private String askSilver(String historyJson) {
 
@@ -703,8 +1201,11 @@ public class MainActivity extends Activity {
             InputStream input;
 
             if (status >= 200 && status < 300) {
+
                 input = connection.getInputStream();
+
             } else {
+
                 input = connection.getErrorStream();
             }
 
@@ -772,10 +1273,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ================= DESTROY =================
+
     @Override
     protected void onDestroy() {
 
+        if (speechRecognizer != null) {
+
+            speechRecognizer.cancel();
+            speechRecognizer.destroy();
+
+            speechRecognizer = null;
+        }
+
+        if (textToSpeech != null) {
+
+            textToSpeech.stop();
+            textToSpeech.shutdown();
+
+            textToSpeech = null;
+        }
+
         executor.shutdownNow();
+
         super.onDestroy();
     }
 }
