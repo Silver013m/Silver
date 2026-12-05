@@ -271,9 +271,12 @@ public class MainActivity extends Activity {
 
         } catch (Exception e) {
 
-            return "ارتباط با سرور برقرار نشد.\n" +
-                    "لطفاً اینترنت رو بررسی کن و دوباره تلاش کن.";
+    return "جزئیات خطا: " +
+            e.getClass().getSimpleName() +
+            "\n" +
+            String.valueOf(e.getMessage());
 
+        }
         } finally {
 
             if (connection != null) {
