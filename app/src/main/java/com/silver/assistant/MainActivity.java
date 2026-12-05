@@ -3,8 +3,6 @@ package com.silver.assistant;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
@@ -34,12 +32,10 @@ public class MainActivity extends Activity {
     private EditText messageInput;
     private TextView conversationView;
     private Button sendButton;
+    private ScrollView scrollView;
 
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
-
-    private final Handler mainHandler =
-            new Handler(Looper.getMainLooper());
 
     private static final String SERVER_URL =
             "https://silver-ai.ali23456789mano.workers.dev/";
@@ -80,7 +76,7 @@ public class MainActivity extends Activity {
         conversationView.setTextDirection(View.TEXT_DIRECTION_RTL);
         conversationView.setPadding(12, 35, 12, 25);
 
-        ScrollView scrollView = new ScrollView(this);
+        scrollView = new ScrollView(this);
         scrollView.addView(conversationView);
 
         messageInput = new EditText(this);
@@ -95,7 +91,6 @@ public class MainActivity extends Activity {
 
         sendButton = new Button(this);
         sendButton.setText("ارسال پیام");
-
         sendButton.setOnClickListener(v -> sendMessage());
 
         Button voiceButton = new Button(this);
@@ -110,9 +105,7 @@ public class MainActivity extends Activity {
         root.addView(subtitle);
 
         root.addView(scrollView,
-                new LinearLayout.LayoutParams(
-                        -1, 0, 1
-                ));
+                new LinearLayout.LayoutParams(-1, 0, 1));
 
         root.addView(messageInput,
                 new LinearLayout.LayoutParams(-1, 55));
@@ -139,13 +132,11 @@ public class MainActivity extends Activity {
 
         InputMethodManager imm =
                 (InputMethodManager) getSystemService(
-                        Context.INPUT_METHOD_SERVICE
-                );
+                        Context.INPUT_METHOD_SERVICE);
 
         if (imm != null) {
             imm.hideSoftInputFromWindow(
-                    messageInput.getWindowToken(), 0
-            );
+                    messageInput.getWindowToken(), 0);
         }
 
         conversationView.append("\n\nتو:\n" + message);
@@ -154,16 +145,14 @@ public class MainActivity extends Activity {
         sendButton.setEnabled(false);
         sendButton.setText("در حال ارسال...");
 
-        ScrollView parent =
-                (ScrollView) conversationView.getParent();
-
-        parent.post(() -> parent.fullScroll(View.FOCUS_DOWN));
+        scrollView.post(() ->
+                scrollView.fullScroll(View.FOCUS_DOWN));
 
         executor.execute(() -> {
 
             String answer = askSilver(message);
 
-            mainHandler.post(() -> {
+            runOnUiThread(() -> {
 
                 String current =
                         conversationView.getText().toString();
@@ -178,9 +167,8 @@ public class MainActivity extends Activity {
                 sendButton.setEnabled(true);
                 sendButton.setText("ارسال پیام");
 
-                parent.post(() ->
-                        parent.fullScroll(View.FOCUS_DOWN)
-                );
+                scrollView.post(() ->
+                        scrollView.fullScroll(View.FOCUS_DOWN));
             });
         });
     }
@@ -202,16 +190,21 @@ public class MainActivity extends Activity {
             connection.setDoOutput(true);
 
             connection.setRequestProperty(
-                    "Content-Type", "application/json; charset=UTF-8"
+                    "Content-Type",
+                    "application/json; charset=UTF-8"
+            );
+
+            connection.setRequestProperty(
+                    "Accept",
+                    "application/json"
             );
 
             JSONObject requestBody = new JSONObject();
             requestBody.put("message", message);
 
-            byte[] data =
-                    requestBody.toString().getBytes(
-                            StandardCharsets.UTF_8
-                    );
+            byte[] data = requestBody.toString().getBytes(
+                    StandardCharsets.UTF_8
+            );
 
             try (OutputStream output =
                          connection.getOutputStream()) {
@@ -230,7 +223,7 @@ public class MainActivity extends Activity {
             }
 
             if (input == null) {
-                return "پاسخی از سرور دریافت نشد.";
+                return "خطای سرور. کد HTTP: " + status;
             }
 
             StringBuilder response = new StringBuilder();
@@ -240,8 +233,7 @@ public class MainActivity extends Activity {
                                  new InputStreamReader(
                                          input,
                                          StandardCharsets.UTF_8
-                                 )
-                         )) {
+                                 ))) {
 
                 String line;
 
@@ -255,28 +247,30 @@ public class MainActivity extends Activity {
 
             if (status >= 200 && status < 300) {
 
-                return result.optString(
-                        "reply",
-                        "پاسخ خالی از سرور دریافت شد."
-                );
+                String reply = result.optString("reply", "");
+
+                if (reply.isEmpty()) {
+                    return "سرور پاسخ متنی ارسال نکرد.";
+                }
+
+                return reply;
 
             } else {
 
-                return "خطای سرور: " +
+                return "خطای سرور (HTTP " + status + "):\n" +
                         result.optString(
                                 "error",
-                                "خطای ناشناخته"
+                                response.toString()
                         );
             }
 
         } catch (Exception e) {
 
-    return "جزئیات خطا: " +
-            e.getClass().getSimpleName() +
-            "\n" +
-            String.valueOf(e.getMessage());
+            return "خطای ارتباط:\n" +
+                    e.getClass().getSimpleName() +
+                    "\n" +
+                    String.valueOf(e.getMessage());
 
-        }
         } finally {
 
             if (connection != null) {
