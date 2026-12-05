@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.EditText;
@@ -15,6 +16,7 @@ import android.widget.Button;
 import android.widget.Toast;
 import android.widget.ScrollView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -34,15 +36,28 @@ public class MainActivity extends Activity {
     private Button sendButton;
     private ScrollView scrollView;
 
+    private JSONArray conversationHistory = new JSONArray();
+
+    private SharedPreferences preferences;
+
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
 
     private static final String SERVER_URL =
             "https://silver-ai.ali23456789mano.workers.dev/";
 
+    private static final String MEMORY_KEY = "silver_chat_history";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        preferences = getSharedPreferences(
+                "SILVER_MEMORY",
+                MODE_PRIVATE
+        );
+
+        loadMemory();
 
         getWindow().setStatusBarColor(Color.rgb(12, 18, 30));
         getWindow().setNavigationBarColor(Color.rgb(12, 18, 30));
@@ -67,9 +82,6 @@ public class MainActivity extends Activity {
         subtitle.setGravity(Gravity.CENTER);
 
         conversationView = new TextView(this);
-        conversationView.setText(
-                "سلام! من سیلور هستم.\nچطور می‌تونم کمکت کنم؟"
-        );
         conversationView.setTextSize(18);
         conversationView.setTextColor(Color.WHITE);
         conversationView.setGravity(Gravity.TOP | Gravity.RIGHT);
@@ -114,6 +126,97 @@ public class MainActivity extends Activity {
         root.addView(voiceButton);
 
         setContentView(root);
+
+        refreshConversation();
+
+    }
+
+    private void loadMemory() {
+
+        try {
+            String saved = preferences.getString(
+                    MEMORY_KEY, "[]"
+            );
+
+            conversationHistory = new JSONArray(saved);
+
+        } catch (Exception e) {
+            conversationHistory = new JSONArray();
+        }
+    }
+
+    private void saveMemory() {
+
+        preferences.edit()
+                .putString(
+                        MEMORY_KEY,
+                        conversationHistory.toString()
+                )
+                .apply();
+    }
+
+    private void addMessage(String role, String content) {
+
+        try {
+
+            JSONObject item = new JSONObject();
+
+            item.put("role", role);
+            item.put("content", content);
+
+            conversationHistory.put(item);
+
+            while (conversationHistory.length() > 20) {
+                conversationHistory.remove(0);
+            }
+
+            saveMemory();
+
+        } catch (Exception e) {
+            Toast.makeText(this,
+                    "ذخیره مکالمه انجام نشد",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshConversation() {
+
+        StringBuilder display = new StringBuilder();
+
+        if (conversationHistory.length() == 0) {
+
+            display.append(
+                    "سلام! من سیلور هستم.\nچطور می‌تونم کمکت کنم؟"
+            );
+
+        } else {
+
+            for (int i = 0;
+                 i < conversationHistory.length();
+                 i++) {
+
+                JSONObject item =
+                        conversationHistory.optJSONObject(i);
+
+                if (item == null) continue;
+
+                String role = item.optString("role");
+                String content = item.optString("content");
+
+                if ("user".equals(role)) {
+                    display.append("\n\nتو:\n");
+                } else {
+                    display.append("\n\nسیلور:\n");
+                }
+
+                display.append(content);
+            }
+        }
+
+        conversationView.setText(display.toString());
+
+        scrollView.post(() ->
+                scrollView.fullScroll(View.FOCUS_DOWN));
     }
 
     private void sendMessage() {
@@ -139,41 +242,38 @@ public class MainActivity extends Activity {
                     messageInput.getWindowToken(), 0);
         }
 
-        conversationView.append("\n\nتو:\n" + message);
-        conversationView.append("\n\nسیلور: در حال فکر کردن...");
+        addMessage("user", message);
+
+        refreshConversation();
+
+        conversationView.append(
+                "\n\nسیلور: در حال فکر کردن..."
+        );
 
         sendButton.setEnabled(false);
         sendButton.setText("در حال ارسال...");
 
-        scrollView.post(() ->
-                scrollView.fullScroll(View.FOCUS_DOWN));
+        final String historyJson =
+                conversationHistory.toString();
 
         executor.execute(() -> {
 
-            String answer = askSilver(message);
+            String answer = askSilver(historyJson);
 
             runOnUiThread(() -> {
 
-                String current =
-                        conversationView.getText().toString();
+                addMessage("assistant", answer);
 
-                current = current.replace(
-                        "سیلور: در حال فکر کردن...",
-                        "سیلور:\n" + answer
-                );
-
-                conversationView.setText(current);
+                refreshConversation();
 
                 sendButton.setEnabled(true);
                 sendButton.setText("ارسال پیام");
 
-                scrollView.post(() ->
-                        scrollView.fullScroll(View.FOCUS_DOWN));
             });
         });
     }
 
-    private String askSilver(String message) {
+    private String askSilver(String historyJson) {
 
         HttpURLConnection connection = null;
 
@@ -199,8 +299,12 @@ public class MainActivity extends Activity {
                     "application/json"
             );
 
+            JSONArray history =
+                    new JSONArray(historyJson);
+
             JSONObject requestBody = new JSONObject();
-            requestBody.put("message", message);
+
+            requestBody.put("messages", history);
 
             byte[] data = requestBody.toString().getBytes(
                     StandardCharsets.UTF_8
@@ -208,6 +312,7 @@ public class MainActivity extends Activity {
 
             try (OutputStream output =
                          connection.getOutputStream()) {
+
                 output.write(data);
                 output.flush();
             }
