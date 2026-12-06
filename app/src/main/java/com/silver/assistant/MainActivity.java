@@ -679,6 +679,8 @@ public class MainActivity extends Activity {
         isListening = false;
     }
 
+    // ================= PERMISSION RESULT =================
+
     @Override
     public void onRequestPermissionsResult(
             int requestCode,
@@ -693,19 +695,20 @@ public class MainActivity extends Activity {
 
         if (requestCode == AUDIO_PERMISSION_CODE) {
 
-            if (grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
 
-                if (pendingWakePermission) {
-                    pendingWakePermission = false;
+            boolean shouldStartWake = pendingWakePermission;
+
+            pendingWakePermission = false;
+
+            if (granted) {
+
+                if (shouldStartWake && !wakeMode) {
                     toggleWakeMode();
-                } else {
-                    startVoiceRecognition();
                 }
 
             } else {
-
-                pendingWakePermission = false;
 
                 Toast.makeText(
                         this,
@@ -1854,3 +1857,4 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 }
+ 
