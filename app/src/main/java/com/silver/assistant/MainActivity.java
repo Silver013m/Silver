@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
     private TextView statusText;
 
     private JSONArray conversationHistory = new JSONArray();
+    private JSONArray longTermMemory = new JSONArray();
+
     private SharedPreferences preferences;
 
     private SpeechRecognizer speechRecognizer;
@@ -93,6 +95,9 @@ public class MainActivity extends Activity {
     private static final String MEMORY_KEY =
             "silver_chat_history";
 
+    private static final String LONG_MEMORY_KEY =
+            "silver_long_term_memory";
+
     private final int BG = Color.rgb(5, 7, 12);
     private final int PANEL = Color.rgb(17, 21, 30);
     private final int SILVER = Color.rgb(220, 226, 238);
@@ -119,6 +124,7 @@ public class MainActivity extends Activity {
 
         loadSettings();
         loadMemory();
+        loadLongTermMemory();
         initializeVoice();
         buildInterface();
         showHistory();
@@ -585,6 +591,11 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        // فرمان‌های حافظه بلندمدت
+        if (handleMemoryCommand(command)) {
+            return true;
+        }
+
         if (text.contains("شخصیت سیلور")
                 || text.contains("شخصیت")
                 || text.contains("شخصی سازی")
@@ -609,7 +620,10 @@ public class MainActivity extends Activity {
                             + "برای تکرار پاسخ بگو دوباره بگو. "
                             + "برای پاک کردن گفتگو بگو پاک کردن گفتگو. "
                             + "برای تنظیمات بگو شخصیت سیلور. "
-                            + "برای تغییر رنگ بگو تغییر رنگ تم."
+                            + "برای تغییر رنگ بگو تغییر رنگ تم. "
+                            + "برای ذخیره خاطره بگو یادت باشه. "
+                            + "برای دیدن خاطرات بگو چی یادت هست. "
+                            + "برای حذف خاطره بگو فراموش کن."
             );
 
             return true;
@@ -1454,7 +1468,7 @@ public class MainActivity extends Activity {
         );
     }
 
-    // ================= MEMORY =================
+    // ================= CHAT MEMORY =================
 
     private void loadMemory() {
 
@@ -1522,6 +1536,265 @@ public class MainActivity extends Activity {
         ).show();
     }
 
+    // ================= LONG TERM MEMORY 6.0 =================
+
+    private void loadLongTermMemory() {
+
+        try {
+
+            String saved = preferences.getString(
+                    LONG_MEMORY_KEY,
+                    "[]"
+            );
+
+            longTermMemory = new JSONArray(saved);
+
+        } catch (Exception e) {
+
+            longTermMemory = new JSONArray();
+        }
+    }
+
+    private void saveLongTermMemory() {
+
+        preferences.edit()
+                .putString(
+                        LONG_MEMORY_KEY,
+                        longTermMemory.toString()
+                )
+                .apply();
+    }
+
+    private boolean addLongTermMemory(String memory) {
+
+        if (memory == null || memory.trim().isEmpty()) {
+            return false;
+        }
+
+        String value = memory.trim();
+
+        for (int i = 0; i < longTermMemory.length(); i++) {
+
+            String old = longTermMemory.optString(i, "");
+
+            if (normalizeText(old).equals(normalizeText(value))) {
+                return false;
+            }
+        }
+
+        try {
+
+            longTermMemory.put(value);
+
+            while (longTermMemory.length() > 50) {
+                longTermMemory.remove(0);
+            }
+
+            saveLongTermMemory();
+
+            return true;
+
+        } catch (Exception e) {
+
+            return false;
+        }
+    }
+
+    private boolean handleMemoryCommand(String message) {
+
+        if (message == null) return false;
+
+        String text = normalizeText(message);
+
+        String[] saveCommands = {
+                "یادت باشه",
+                "این رو به خاطر بسپار",
+                "این را به خاطر بسپار",
+                "ذخیره کن"
+        };
+
+        for (String command : saveCommands) {
+
+            if (text.startsWith(command)) {
+
+                int index = text.indexOf(command);
+
+                String memory = message.substring(
+                        Math.min(
+                                message.length(),
+                                index + command.length()
+                        )
+                ).trim();
+
+                if (memory.isEmpty()) {
+
+                    speakAnswer(
+                            "بگو چه چیزی را باید به خاطر بسپارم."
+                    );
+
+                    return true;
+                }
+
+                boolean saved = addLongTermMemory(memory);
+
+                if (saved) {
+
+                    speakAnswer(
+                            "حتماً، این موضوع را در حافظه بلندمدتم ذخیره کردم."
+                    );
+
+                } else {
+
+                    speakAnswer(
+                            "این مورد قبلاً در حافظه من وجود دارد."
+                    );
+                }
+
+                return true;
+            }
+        }
+
+        if (text.contains("چی یادت هست")
+                || text.contains("حافظه ات چیه")
+                || text.contains("حافظه بلندمدت")
+                || text.contains("خاطرات من")) {
+
+            showLongTermMemory();
+
+            return true;
+        }
+
+        if (text.startsWith("فراموش کن")) {
+
+            String target = message.substring(
+                    Math.min(
+                            message.length(),
+                            text.indexOf("فراموش کن")
+                                    + "فراموش کن".length()
+                    )
+            ).trim();
+
+            if (target.isEmpty()) {
+
+                speakAnswer(
+                        "بگو کدام خاطره را فراموش کنم."
+                );
+
+                return true;
+            }
+
+            boolean removed = false;
+
+            for (int i = longTermMemory.length() - 1; i >= 0; i--) {
+
+                String item = longTermMemory.optString(i, "");
+
+                if (normalizeText(item).contains(
+                        normalizeText(target)
+                )) {
+
+                    longTermMemory.remove(i);
+                    removed = true;
+                }
+            }
+
+            saveLongTermMemory();
+
+            speakAnswer(
+                    removed
+                            ? "خاطره موردنظر را از حافظه حذف کردم."
+                            : "چنین خاطره‌ای در حافظه پیدا نکردم."
+            );
+
+            return true;
+        }
+
+        if (text.contains("پاک کردن حافظه بلندمدت")
+                || text.contains("پاک کن حافظه بلندمدت")) {
+
+            confirmClearLongTermMemory();
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private void showLongTermMemory() {
+
+        StringBuilder content = new StringBuilder();
+
+        if (longTermMemory.length() == 0) {
+
+            content.append(
+                    "هنوز هیچ خاطره‌ای ذخیره نکرده‌ام."
+            );
+
+        } else {
+
+            for (int i = 0; i < longTermMemory.length(); i++) {
+
+                content.append("• ");
+                content.append(longTermMemory.optString(i));
+                content.append("\n\n");
+            }
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(
+                        "حافظه بلندمدت SILVER ("
+                                + longTermMemory.length()
+                                + ")"
+                )
+                .setMessage(content.toString())
+                .setPositiveButton("باشه", null)
+                .setNeutralButton(
+                        "پاک کردن همه",
+                        (d, w) -> confirmClearLongTermMemory()
+                )
+                .setNegativeButton("بستن", null)
+                .show();
+    }
+
+    private void confirmClearLongTermMemory() {
+
+        new AlertDialog.Builder(this)
+                .setTitle("پاک کردن حافظه")
+                .setMessage(
+                        "آیا مطمئنی تمام خاطرات ذخیره‌شده پاک شوند؟"
+                )
+                .setPositiveButton("بله، پاک کن", (d, w) -> {
+
+                    longTermMemory = new JSONArray();
+
+                    saveLongTermMemory();
+
+                    Toast.makeText(
+                            this,
+                            "تمام خاطرات بلندمدت پاک شدند.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                    speakAnswer("تمام خاطرات بلندمدت پاک شدند.");
+                })
+                .setNegativeButton("انصراف", null)
+                .show();
+    }
+
+    private String getLongTermMemoryInstruction() {
+
+        if (longTermMemory.length() == 0) {
+            return "";
+        }
+
+        return "اطلاعات حافظه بلندمدت ذخیره‌شده توسط کاربر:\n"
+                + longTermMemory.toString()
+                + "\nاین اطلاعات را فقط در موارد مرتبط "
+                + "برای شخصی‌سازی پاسخ‌ها استفاده کن. "
+                + "این اطلاعات را با حدس و گمان تغییر نده. "
+                + "اگر پاسخ در حافظه وجود ندارد، صادقانه بگو.";
+    }
+
     // ================= MENU =================
 
     private void showMenu() {
@@ -1529,6 +1802,7 @@ public class MainActivity extends Activity {
         String[] options = {
                 "شخصیت و صدای SILVER",
                 "تغییر رنگ تم",
+                "مدیریت حافظه بلندمدت",
                 "پاک کردن تاریخچه مکالمات",
                 "درباره SILVER",
                 "لغو"
@@ -1547,19 +1821,24 @@ public class MainActivity extends Activity {
                     }
 
                     if (which == 2) {
-                        clearHistory();
+                        showLongTermMemory();
                     }
 
                     if (which == 3) {
+                        clearHistory();
+                    }
+
+                    if (which == 4) {
 
                         new AlertDialog.Builder(this)
-                                .setTitle("SILVER 5.0")
+                                .setTitle("SILVER 6.0")
                                 .setMessage(
                                         "دستیار هوشمند شخصی تو\n\n"
                                                 + "گفت‌وگوی متنی و صوتی\n"
                                                 + "فعال‌سازی با عبارت سلام سیلور\n"
                                                 + "شخصی‌سازی شخصیت و صدا\n"
                                                 + "انتخاب رنگ دلخواه\n"
+                                                + "حافظه بلندمدت هوشمند\n"
                                                 + "قدرت گرفته از Cloudflare Workers AI"
                                 )
                                 .setPositiveButton("باشه", null)
@@ -1585,6 +1864,11 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT
             ).show();
 
+            return;
+        }
+
+        if (handleMemoryCommand(message)) {
+            messageInput.setText("");
             return;
         }
 
@@ -1701,6 +1985,23 @@ public class MainActivity extends Activity {
             );
 
             requestMessages.put(styleMessage);
+
+            // حافظه بلندمدت
+            String memoryInstruction =
+                    getLongTermMemoryInstruction();
+
+            if (!memoryInstruction.isEmpty()) {
+
+                JSONObject memoryMessage = new JSONObject();
+
+                memoryMessage.put("role", "user");
+                memoryMessage.put(
+                        "content",
+                        memoryInstruction
+                );
+
+                requestMessages.put(memoryMessage);
+            }
 
             int start = Math.max(0, history.length() - 19);
 
@@ -1857,4 +2158,3 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 }
- 
